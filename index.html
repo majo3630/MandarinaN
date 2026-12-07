@@ -128,6 +128,7 @@ const readTime=id=>draft[id]||'';
 let clock={},entering=false,nameChecked=false,rper='dia',roff=0,hoySig='';
 
 let peer={uid:null,date:null,tasks:[],logs:[]},peerUn=[];
+let adding=false;
 let all={users:[],tasks:[],logs:[]},draft={},me=null,ready=false,tasks=[],logs=[],fb=null,unsubs=[],view='hoy',pending=null,pendDate=null,authMode='login',per='sem',off=0;
 
 /* ---------- Inicio y usuarios ---------- */
@@ -459,17 +460,25 @@ function render(){
     }
     pend.forEach(t=>items.push({t,d,...stat(t)}));
     const seen=new Set();
-    const listHtml=items.map(it=>{
+    const dayName=ds=>{
+      const x=new Date(ds+'T00:00:00'),n=Math.round((new Date(d+'T00:00:00')-x)/864e5);
+      const f=x.toLocaleDateString('es',{weekday:'long',day:'numeric',month:'long'});
+      return n===0?'Hoy · '+f:n===1?'Ayer · '+f:f;
+    };
+    const cardHtml=it=>{
       const t=it.t,first=!seen.has(t.id);seen.add(t.id);
       if(draft.edit===t.id&&first)return`<div class="card" style="display:block"><input id="et" maxlength="80" value="${esc(t.title)}" placeholder="Nombre de la tarea">${timePick('eh')}<div class="row"><button data-act="esave" data-id="${esc(t.id)}">Guardar</button><button class="g" data-act="ecancel">Cancelar</button></div></div>`;
       let msg;
-      if(it.d!==d)msg=`⚠️ Vencida · ${esc(it.lb)}`;
+      if(it.d!==d)msg='⚠️ Vencida';
       else if(it.k==='bad')msg=`⚠️ Vencida · era a las ${t12(t.time)}`;
       else if(it.k==='warn')msg=`⏳ Casi se vence · faltan ${left(it.diff)}`;
       else msg=t.time?`Tienes tiempo · faltan ${left(it.diff)}`:'Tienes todo el día';
-      return`<div class="card ${it.k}" data-act="tap" data-id="${esc(t.id)}" data-d="${esc(it.d)}"><div class="face">${it.f}</div><div class="t">${esc(t.title)}<small>${t.time?'⏰ '+t12(t.time):'Sin hora'}${t.from?' · de '+esc(t.from):''} · ${msg}</small></div>
-      <div style="display:flex;flex-direction:column;gap:6px"><button class="g s" data-act="edit" data-id="${esc(t.id)}">✏️ Editar</button><button class="g s" data-act="del" data-id="${esc(t.id)}">🗑 Eliminar</button></div></div>`;
-    }).join('')||`<p class="empty">${ts.length?'¡Terminaste todo por hoy! 🍁':'No tienes tareas. Agrega la primera 👆'}</p>`;
+      const btns=first?`<div style="display:flex;flex-direction:column;gap:6px"><button class="g s" data-act="edit" data-id="${esc(t.id)}">✏️ Editar</button><button class="g s" data-act="del" data-id="${esc(t.id)}">🗑 Eliminar</button></div>`:'';
+      return`<div class="card ${it.k}" data-act="tap" data-id="${esc(t.id)}" data-d="${esc(it.d)}"><div class="face">${it.f}</div><div class="t">${esc(t.title)}<small>${t.time?'⏰ '+t12(t.time):'Sin hora'}${t.from?' · de '+esc(t.from):''} · ${msg}</small></div>${btns}</div>`;
+    };
+    const byDay={};
+    items.forEach(it=>{(byDay[it.d]=byDay[it.d]||[]).push(it)});
+    const listHtml=Object.keys(byDay).sort().reverse().map(ds=>`<h2 class="cap">${dayName(ds)}</h2>`+byDay[ds].map(cardHtml).join('')).join('')||`<p class="empty">${ts.length?'¡Terminaste todo por hoy! 🍁':'No tienes tareas. Agrega la primera 👆'}</p>`;
     el.innerHTML=`<div style="display:flex;gap:12px;align-items:center">${av(me)}<div><h1>Hola, ${esc(me.name)}</h1><p class="sub cap">${new Date().toLocaleDateString('es',{weekday:'long',day:'numeric',month:'long'})} · ${done}/${ts.length} listas</p></div></div>
     <h2>Agregar tarea diaria</h2>
     <input id="nt" maxlength="80" placeholder="Ej: Estudiar 1 hora">
@@ -584,12 +593,18 @@ document.addEventListener('click',async e=>{
   if(a==='rfoto'){pending=b.dataset.id;pendDate=b.dataset.d;$('#file').click()}
   if(a==='rdel'&&confirm('¿Eliminar este registro? La tarea volverá a aparecer en Hoy.'))delLog(b.dataset.id,b.dataset.d).then(()=>toast('Registro eliminado','musgo')).catch(fbErr);
   if(a==='add'){
-    const t=$('#nt').value.trim(),to=$('#nto').value||me.uid;
-    if(t){try{
-      const tm=readTime('nh');draft.nh='';await addTask(t,tm,to);
-      if(to!==me.uid)sendAviso(to,'Nueva tarea',`${me.name} te puso: ${t}`,'ambar').catch(()=>{});
-      draft.nto=to;toast(to===me.uid?'Tarea guardada':'Tarea enviada ✔','musgo');
-    }catch(e){fbErr(e)}}
+    if(adding)return;
+    const t=$('#nt').value.trim(),to=$('#nto').value||me.uid,tm=readTime('nh');
+    if(t){
+      if(to===me.uid&&tasks.some(x=>x.title.trim().toLowerCase()===t.toLowerCase()&&(x.time||'')===tm))return toast('Esa tarea ya existe','ambar');
+      adding=true;
+      try{
+        draft.nh='';await addTask(t,tm,to);
+        if(to!==me.uid)sendAviso(to,'Nueva tarea',`${me.name} te puso: ${t}`,'ambar').catch(()=>{});
+        draft.nto=to;toast(to===me.uid?'Tarea guardada':'Tarea enviada ✔','musgo');
+        document.activeElement?.blur();render();
+      }catch(e){fbErr(e)}finally{adding=false}
+    }
   }
   if(a==='rper'){rper=b.dataset.p;roff=0;render()}
   if(a==='rstep'){roff+=+b.dataset.n;if(roff>0)roff=0;render()}
