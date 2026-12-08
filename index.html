@@ -363,7 +363,7 @@ setInterval(()=>{
   if(view==='hoy'){const sg=d+tasks.map(t=>stat(t).k).join('');if(sg!==hoySig){hoySig=sg;refresh()}}
   const fk='fired_'+me.uid+'_'+d,fired=LS(fk,[]);
   tasks.forEach(t=>{
-    if(t.time===now&&!fired.includes(t.id)&&!logs.find(l=>l.taskId===t.id&&l.date===d&&l.done)){
+    if(t.time===now&&!fired.includes(t.id)&&dayOf(t)===d&&!isDone(t)){
       fired.push(t.id);SV(fk,fired);fire('Tarea pendiente',t.title,'ambar');
     }
   });
@@ -373,7 +373,7 @@ setInterval(()=>{
 async function gh(date){
   const g=GITHUB;
   if(!g.token||!g.owner||!g.repo)return toast('GitHub no está configurado','borgona');
-  const data=tasks.map(t=>{const l=logs.find(x=>x.taskId===t.id&&x.date===date);
+  const data=tasks.filter(t=>dayOf(t)===date).map(t=>{const l=logs.find(x=>x.taskId===t.id&&x.date===date);
     return{tarea:t.title,hecha:!!l?.done,hora:l?.at||null,evidencia:l?.img&&!l.img.startsWith('data:')?l.img:null}});
   const slug=(me.name.toLowerCase().replace(/[^a-z0-9]/g,'')||'usuario')+'-'+me.uid.slice(-4);
   const u=`https://api.github.com/repos/${g.owner}/${g.repo}/contents/registro/${slug}/${date}.json`;
@@ -407,19 +407,22 @@ function stats(){
   const {title,g}=groups(),td=today();let D=0,E=0;
   const out=g.map(x=>{let d=0,e=0;
     x.days.forEach(ds=>{if(ds>td)return;
-      e+=tasks.filter(t=>!t.createdAt||t.createdAt<=ds).length;
-      d+=logs.filter(l=>l.date===ds&&l.done&&tasks.some(t=>t.id===l.taskId)).length});
+      const dt=tasks.filter(t=>dayOf(t)===ds);e+=dt.length;
+      d+=dt.filter(t=>isDone(t)).length});
     D+=d;E+=e;return{l:x.l,p:e?Math.round(Math.min(d,e)/e*100):null}});
   return{title,out,D,E,pct:E?Math.round(Math.min(D,E)/E*100):0};
 }
 
 /* ---------- Pantallas ---------- */
 const logOf=(id,d)=>logs.find(l=>l.taskId===id&&l.date===d);
+/* Cada tarea pertenece solo al día en que se registró */
+const dayOf=t=>t.createdAt||today();
+const isDone=(t,ls=logs)=>ls.some(l=>l.taskId===t.id&&l.done);
 const av=(u,c='')=>safeImg(u?.photo)?`<img class="av ${c}" src="${safeImg(u.photo)}" alt="foto">`:`<div class="av ${c}">${esc((u?.name||'?')[0].toUpperCase())}</div>`;
 function pendHtml(){
   const {g}=groups(),td=today(),out=[];
   g.forEach(x=>x.days.forEach(ds=>{if(ds>td)return;
-    tasks.filter(t=>(!t.createdAt||t.createdAt<=ds)&&!logs.find(l=>l.taskId===t.id&&l.date===ds&&l.done)).forEach(t=>out.push({d:ds,t:t.title}))}));
+    tasks.filter(t=>dayOf(t)===ds&&!isDone(t)).forEach(t=>out.push({d:ds,t:t.title}))}));
   out.sort((a,b)=>b.d.localeCompare(a.d));
   return`<h2>Tareas sin completar (${out.length})</h2>`+(out.slice(0,40).map(x=>`<div class="card" style="border-left:6px solid ${x.d===td?'var(--ambar)':'var(--borgona)'}"><div class="t">${esc(x.t)}<small>${x.d===td?'Hoy · aún pendiente':x.d}</small></div></div>`).join('')||'<p class="empty">¡Completaste todo en este periodo! 🎉</p>')+(out.length>40?'<p class="sub">Mostrando las 40 más recientes.</p>':'');
 }
@@ -451,14 +454,12 @@ function render(){
   if(view==='eq'&&!me.admin)view='hoy';
   if(view==='hoy'){
     const d=today(),ts=[...tasks].sort((a,b)=>(a.time||'99').localeCompare(b.time||'99'));
-    const pend=ts.filter(t=>!logOf(t.id,d)?.done),done=ts.length-pend.length,pct=ts.length?done/ts.length*100:0;
+    const hoy=ts.filter(t=>dayOf(t)===d),done=hoy.filter(t=>isDone(t)).length,pct=hoy.length?done/hoy.length*100:0;
     const others=all.users.filter(u=>u.uid!==me.uid);
-    const items=[];
-    for(let i=7;i>=1;i--){
-      const x=new Date();x.setHours(0,0,0,0);x.setDate(x.getDate()-i);const ds=fmt(x);
-      ts.forEach(t=>{if((!t.createdAt||t.createdAt<=ds)&&!logs.some(l=>l.taskId===t.id&&l.date===ds&&l.done))items.push({t,d:ds,k:'bad',f:'😡',lb:i===1?'ayer':ds.slice(5)})});
-    }
-    pend.forEach(t=>items.push({t,d,...stat(t)}));
+    const items=ts.filter(t=>dayOf(t)<=d&&!isDone(t)).map(t=>{
+      const ds=dayOf(t);
+      return ds===d?{t,d:ds,...stat(t)}:{t,d:ds,k:'bad',f:'😡'};
+    });
     const seen=new Set();
     const dayName=ds=>{
       const x=new Date(ds+'T00:00:00'),n=Math.round((new Date(d+'T00:00:00')-x)/864e5);
@@ -479,8 +480,8 @@ function render(){
     const byDay={};
     items.forEach(it=>{(byDay[it.d]=byDay[it.d]||[]).push(it)});
     const listHtml=Object.keys(byDay).sort().reverse().map(ds=>`<h2 class="cap">${dayName(ds)}</h2>`+byDay[ds].map(cardHtml).join('')).join('')||`<p class="empty">${ts.length?'¡Terminaste todo por hoy! 🍁':'No tienes tareas. Agrega la primera 👆'}</p>`;
-    el.innerHTML=`<div style="display:flex;gap:12px;align-items:center">${av(me)}<div><h1>Hola, ${esc(me.name)}</h1><p class="sub cap">${new Date().toLocaleDateString('es',{weekday:'long',day:'numeric',month:'long'})} · ${done}/${ts.length} listas</p></div></div>
-    <h2>Agregar tarea diaria</h2>
+    el.innerHTML=`<div style="display:flex;gap:12px;align-items:center">${av(me)}<div><h1>Hola, ${esc(me.name)}</h1><p class="sub cap">${new Date().toLocaleDateString('es',{weekday:'long',day:'numeric',month:'long'})} · ${done}/${hoy.length} listas</p></div></div>
+    <h2>Agregar tarea</h2>
     <input id="nt" maxlength="80" placeholder="Ej: Estudiar 1 hora">
     <select id="nto"><option value="${esc(me.uid)}">Para mí</option>${others.map(u=>`<option value="${esc(u.uid)}" ${draft.nto===u.uid?'selected':''}>Para ${esc(u.name)}</option>`).join('')}</select>
     ${timePick('nh')}<button style="width:100%" data-act="add">Agregar</button>
@@ -505,7 +506,7 @@ function render(){
     if(rper==='dia'){
       const x=new Date(t0);x.setDate(x.getDate()+roff);const ds=fmt(x);
       title=roff===0?'Hoy':x.toLocaleDateString('es',{weekday:'long',day:'numeric',month:'long'});
-      const dn=logs.filter(l=>l.date===ds&&l.done),pend=tasks.filter(t=>(!t.createdAt||t.createdAt<=ds)&&!dn.some(l=>l.taskId===t.id));
+      const dn=logs.filter(l=>l.date===ds&&l.done),pend=tasks.filter(t=>dayOf(t)===ds&&!isDone(t));
       body=dn.length+pend.length?`<div class="card" style="display:block"><b>${dn.length}/${dn.length+pend.length} tareas hechas</b>${dn.map(l=>regRow(l,ds)).join('')}${pend.map(t=>`<div class="rg"><div class="t">${esc(t.title)}<small>⏳ Sin completar</small></div></div>`).join('')}${GITHUB.token&&dn.length?`<button class="s" style="margin-top:10px" data-act="gh" data-d="${esc(ds)}">Subir a GitHub</button>`:''}</div>`:'<p class="empty">No hay tareas en este día.</p>';
     }else{
       const f=new Date(t0.getFullYear(),t0.getMonth()+roff,1),pre=fmt(f).slice(0,7);
@@ -513,7 +514,7 @@ function render(){
       const ml=logs.filter(l=>l.done&&String(l.date).startsWith(pre)),ds=[...new Set(ml.map(l=>l.date))].sort().reverse();
       body=`<p class="sub">${ml.length} tareas hechas en ${ds.length} día(s)</p><div style="height:8px"></div>`+(ds.map(d=>{
         const ls=ml.filter(l=>l.date===d);
-        return`<div class="card" style="display:block"><div class="row" style="align-items:center"><div><b>${esc(d)}</b> <span class="sub">· ${ls.length}/${tasks.length} tareas</span></div><button class="g s" style="flex:none" data-act="rday" data-d="${esc(d)}">Ver día</button></div>${ls.map(l=>regRow(l,d)).join('')}</div>`}).join('')||'<p class="empty">No hay tareas hechas en este mes.</p>');
+        return`<div class="card" style="display:block"><div class="row" style="align-items:center"><div><b>${esc(d)}</b> <span class="sub">· ${ls.length} hechas</span></div><button class="g s" style="flex:none" data-act="rday" data-d="${esc(d)}">Ver día</button></div>${ls.map(l=>regRow(l,d)).join('')}</div>`}).join('')||'<p class="empty">No hay tareas hechas en este mes.</p>');
     }
     el.innerHTML=`<h1>Registro</h1>${seg}
     <div class="nav2"><button class="g" data-act="rstep" data-n="-1">‹</button><b class="cap">${title}</b><button class="g" data-act="rstep" data-n="1" ${roff>=0?'disabled style="opacity:.3"':''}>›</button></div>${body}`;
@@ -523,7 +524,7 @@ function render(){
       el.innerHTML=`<h1>Personas</h1><p class="sub">Toca a alguien para ver sus tareas y fotos</p><div style="height:12px"></div>`+(all.users.filter(u=>u.uid!==me.uid).map(u=>`<div class="card" data-act="peer" data-id="${esc(u.uid)}">${av(u)}<div class="t">${esc(u.name)}</div><span>›</span></div>`).join('')||'<p class="empty">Aún no hay otras personas registradas.</p>');
     }else{
       const u=all.users.find(x=>x.uid===peer.uid)||{name:'Usuario'},d=peer.date,td=today();
-      const pt=(fb?peer.tasks:all.tasks.filter(t=>t.uid===peer.uid)).filter(t=>!t.createdAt||t.createdAt<=d).sort((a,b)=>(a.time||'99').localeCompare(b.time||'99'));
+      const pt=(fb?peer.tasks:all.tasks.filter(t=>t.uid===peer.uid)).filter(t=>dayOf(t)===d).sort((a,b)=>(a.time||'99').localeCompare(b.time||'99'));
       const pl=fb?peer.logs:all.logs.filter(l=>l.uid===peer.uid&&l.date===d);
       const lo=id=>pl.find(l=>l.taskId===id),dn=pt.filter(t=>lo(t.id)?.done).length;
       el.innerHTML=`<button class="g s" data-act="peerback">‹ Volver</button>
@@ -534,8 +535,8 @@ function render(){
   }
   if(view==='eq'){
     const d=today(),rows=all.users.map(u=>{
-      const ts=all.tasks.filter(t=>t.uid===u.uid&&(!t.createdAt||t.createdAt<=d));
-      const dn=ts.filter(t=>all.logs.some(l=>l.uid===u.uid&&l.taskId===t.id&&l.date===d&&l.done));
+      const ts=all.tasks.filter(t=>t.uid===u.uid&&dayOf(t)===d);
+      const dn=ts.filter(t=>isDone(t,all.logs));
       return{u,ts,dn,pend:ts.filter(t=>!dn.includes(t))}});
     const th=draft.th||'calabaza';
     el.innerHTML=`<h1>Equipo</h1><p class="sub">Avance de hoy y avisos personalizados</p>
@@ -582,8 +583,8 @@ document.addEventListener('click',async e=>{
   if(a==='remind'){
     let n=0;
     for(const u of all.users){
-      const p=all.tasks.filter(t=>t.uid===u.uid&&(!t.createdAt||t.createdAt<=d)&&!all.logs.some(l=>l.uid===u.uid&&l.taskId===t.id&&l.date===d&&l.done)).length;
-      if(p){await sendAviso(u.uid,'Tareas pendientes',`Tienes ${p} tarea(s) por terminar hoy`,'ambar');n++}
+      const p=all.tasks.filter(t=>t.uid===u.uid&&dayOf(t)<=d&&!isDone(t,all.logs)).length;
+      if(p){await sendAviso(u.uid,'Tareas pendientes',`Tienes ${p} tarea(s) pendientes`,'ambar');n++}
     }
     toast(n?`Recordatorio enviado a ${n} persona(s)`:'Nadie tiene pendientes','musgo');
   }
@@ -591,7 +592,7 @@ document.addEventListener('click',async e=>{
   if(a==='step'){off+=+b.dataset.n;if(off>0)off=0;render()}
   if(a==='tap'){pending=b.dataset.id;pendDate=b.dataset.d||null;$('#file').click()}
   if(a==='rfoto'){pending=b.dataset.id;pendDate=b.dataset.d;$('#file').click()}
-  if(a==='rdel'&&confirm('¿Eliminar este registro? La tarea volverá a aparecer en Hoy.'))delLog(b.dataset.id,b.dataset.d).then(()=>toast('Registro eliminado','musgo')).catch(fbErr);
+  if(a==='rdel'&&confirm('¿Eliminar este registro? La tarea volverá a aparecer en Pendientes.'))delLog(b.dataset.id,b.dataset.d).then(()=>toast('Registro eliminado','musgo')).catch(fbErr);
   if(a==='add'){
     if(adding)return;
     const t=$('#nt').value.trim(),to=$('#nto').value||me.uid,tm=readTime('nh');
